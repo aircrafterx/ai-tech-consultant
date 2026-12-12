@@ -8,8 +8,9 @@
   - Local-only state via SQLite + `google-genai` embeddings; no Docker, Redis, or external vector DBs.
 - **Artifacts Created:** `.agents/rules/project-rules.md`, `ARCHITECTURE.md`, `AI_LOG.md`, `.env.example`.
 
-## Prompt #2 — _[Pending: Task 1 Knowledge Brain]_
-- **Goal:** _TBD_
+## Prompt #2 — Module 1A: Knowledge Brain Ingestion, Vision & Sync
+- **Goal:** Build SQLite schema (`knowledge.db`), polite resumable sitemap crawler, `gemini-2.5-flash` screenshot understanding, `gemini-embedding-001` 768-dim chunk indexing, and `POST /sync` incremental diffing (`added`, `updated`, `removed`, `unchanged`, `failed`).
+- **Key Decisions:** Aligned `ARCHITECTURE.md` `SyncResponse` schema; enforced `--limit N` deletion safety by diffing removed URLs against the full sitemap `<loc>` set rather than the limited slice.
 
 ## Prompt #3 — _[Pending: Task 2 Inbox Agent]_
 - **Goal:** _TBD_

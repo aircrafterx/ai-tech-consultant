@@ -23,16 +23,17 @@ ai-tech-consultant/
 │   ├── app/
 │   │   ├── __init__.py
 │   │   ├── main.py                   # FastAPI app & route handlers
-│   │   ├── config.py                 # Env loading (TASK1_PORT, GEMINI_API_KEY, DB path)
+│   │   ├── config.py                 # Env loading (TASK1_PORT, GEMINI_API_KEY, knowledge.db path)
 │   │   ├── schemas.py                # Pydantic models matching OpenAPI contract
-│   │   ├── db.py                     # SQLite schema & persistence (articles, chunks, vectors, human_tasks, sync_runs)
-│   │   ├── sitemap_sync.py           # Incremental sitemap fetcher & HTML/screenshot extractor
-│   │   ├── multimodal.py             # Gemini multimodal screenshot understanding
-│   │   ├── embeddings.py             # Local vector indexing & cosine retrieval via google-genai
-│   │   └── qa_engine.py              # Grounded Q&A, citation scoring & human escalation
-│   ├── data/                         # Local SQLite DB & cached media (gitignored)
+│   │   ├── db.py                     # SQLite schema (pages, chunks, sync_runs, human_tasks)
+│   │   ├── crawler.py                # Polite resumable sitemap & HTML crawler (--limit N)
+│   │   ├── vision.py                 # Hierarchy/img extraction, gemini-2.5-flash vision, gemini-embedding-001
+│   │   ├── sync.py                   # Daily incremental diff engine + CLI entrypoint
+│   │   └── qa_engine.py              # Grounded Q&A, citation scoring & human escalation (Module 1B)
+│   ├── data/
+│   │   └── knowledge.db              # Local SQLite DB & embeddings (gitignored)
 │   └── tests/
-│       └── test_api.py
+│       └── test_module1a.py
 │
 ├── task2-inbox-agent/                # Service 2: TypeScript + Node/Express (Port 3001)
 │   ├── package.json
@@ -287,11 +288,11 @@ Task 1 exposes the following authoritative OpenAPI 3.1.0 contract. Tasks 2 and 3
             "enum": ["incremental", "full"],
             "default": "incremental"
           },
-          "max_urls": {
-            "type": "integer",
+          "limit": {
+            "type": ["integer", "null"],
             "minimum": 1,
-            "maximum": 2000,
-            "default": 50
+            "maximum": 5000,
+            "default": null
           },
           "include_images": {
             "type": "boolean",
@@ -315,9 +316,11 @@ Task 1 exposes the following authoritative OpenAPI 3.1.0 contract. Tasks 2 and 3
           "started_at",
           "completed_at",
           "urls_discovered",
-          "urls_added",
-          "urls_updated",
-          "urls_skipped",
+          "added",
+          "updated",
+          "removed",
+          "unchanged",
+          "failed",
           "images_processed",
           "errors"
         ],
@@ -327,9 +330,11 @@ Task 1 exposes the following authoritative OpenAPI 3.1.0 contract. Tasks 2 and 3
           "started_at": { "type": "string", "format": "date-time" },
           "completed_at": { "type": "string", "format": "date-time" },
           "urls_discovered": { "type": "integer", "minimum": 0 },
-          "urls_added": { "type": "integer", "minimum": 0 },
-          "urls_updated": { "type": "integer", "minimum": 0 },
-          "urls_skipped": { "type": "integer", "minimum": 0 },
+          "added": { "type": "integer", "minimum": 0 },
+          "updated": { "type": "integer", "minimum": 0 },
+          "removed": { "type": "integer", "minimum": 0 },
+          "unchanged": { "type": "integer", "minimum": 0 },
+          "failed": { "type": "integer", "minimum": 0 },
           "images_processed": { "type": "integer", "minimum": 0 },
           "errors": {
             "type": "array",

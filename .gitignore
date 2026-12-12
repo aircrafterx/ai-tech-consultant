@@ -1,0 +1,17 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+dist/
+task1-knowledge-brain/data/*.db*
+task2-inbox-agent/data/*.db*
+task3-meeting-to-sow/data/*.db*
+
+.venv/
+__pycache__/
+*.db
+.env
+node_modules/
