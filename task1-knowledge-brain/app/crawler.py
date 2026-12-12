@@ -82,9 +82,10 @@ class PoliteCrawler:
     ) -> None:
         self.settings = settings or get_settings()
         self._semaphore = asyncio.Semaphore(self.settings.max_concurrency)
-        self._delay_range = delay_range or (
-            self.settings.min_delay_seconds,
-            self.settings.max_delay_seconds,
+        self._delay_range = (
+            (self.settings.min_delay_seconds, self.settings.max_delay_seconds)
+            if delay_range is None
+            else delay_range
         )
         self._max_retries = max_retries
         self._base_backoff_seconds = base_backoff_seconds

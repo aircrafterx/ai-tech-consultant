@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 def utc_now_iso() -> str:
@@ -35,16 +37,24 @@ class KnowledgeDB:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
-        return conn
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def init_schema(self) -> None:
-        """Create required Module 1A tables if they do not exist."""
+        """Create required Module 1A and 1B tables if they do not exist."""
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL;")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS pages (
@@ -85,6 +95,28 @@ class KnowledgeDB:
                     failed INTEGER NOT NULL,
                     images_processed INTEGER NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS human_tasks (
+                    id TEXT PRIMARY KEY,
+                    question TEXT NOT NULL,
+                    context_hint TEXT,
+                    status TEXT NOT NULL CHECK(status IN ('OPEN', 'RESOLVED')),
+                    expert_answer TEXT,
+                    resolved_by TEXT,
+                    created_at TEXT NOT NULL,
+                    resolved_at TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS verified_qa (
+                    id TEXT PRIMARY KEY,
+                    human_task_id TEXT NOT NULL REFERENCES human_tasks(id) ON DELETE CASCADE,
+                    question TEXT NOT NULL,
+                    expert_answer TEXT NOT NULL,
+                    embedding_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_human_tasks_status ON human_tasks(status);
                 """
             )
 
@@ -277,16 +309,10 @@ class KnowledgeDB:
                 "SELECT MAX(completed_at) AS last_sync_at FROM sync_runs"
             ).fetchone()
 
-            # human_tasks table is introduced in Module 1B; check safely.
-            has_human_tasks = conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name='human_tasks'"
+            ht_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM human_tasks WHERE status = 'OPEN'"
             ).fetchone()
-            pending_human_tasks = 0
-            if has_human_tasks:
-                ht_row = conn.execute(
-                    "SELECT COUNT(*) AS cnt FROM human_tasks WHERE status = 'pending'"
-                ).fetchone()
-                pending_human_tasks = int(ht_row["cnt"]) if ht_row else 0
+            pending_human_tasks = int(ht_row["cnt"]) if ht_row else 0
 
         return {
             "kb_articles": int(articles_row["cnt"]) if articles_row else 0,
@@ -294,3 +320,156 @@ class KnowledgeDB:
             "pending_human_tasks": pending_human_tasks,
             "last_sync_at": sync_row["last_sync_at"] if sync_row else None,
         }
+
+    def get_active_chunks_with_pages(self) -> list[dict[str, Any]]:
+        """Return chunks joined with parent page metadata, excluding DELETED pages."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    c.id,
+                    c.page_url,
+                    c.chunk_index,
+                    c.heading,
+                    c.text_content,
+                    c.image_urls_json,
+                    c.image_descriptions_json,
+                    c.embedding_json,
+                    p.title AS page_title,
+                    p.category AS page_category,
+                    p.folder AS page_folder
+                FROM chunks c
+                INNER JOIN pages p ON c.page_url = p.url
+                WHERE p.status != 'DELETED'
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def create_human_task(
+        self,
+        *,
+        question: str,
+        context_hint: str | None = None,
+    ) -> dict[str, Any]:
+        """Insert a new OPEN human escalation ticket and return it."""
+        task_id = str(uuid.uuid4())
+        now = utc_now_iso()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO human_tasks (
+                    id, question, context_hint, status, expert_answer, resolved_by, created_at, resolved_at
+                )
+                VALUES (?, ?, ?, 'OPEN', NULL, NULL, ?, NULL)
+                """,
+                (task_id, question, context_hint, now),
+            )
+            row = conn.execute(
+                "SELECT * FROM human_tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+        return dict(row)
+
+    def get_human_task(self, task_id: str) -> dict[str, Any] | None:
+        """Fetch a single human task by ID."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM human_tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def list_human_tasks(
+        self,
+        *,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """List human tasks ordered newest first, optionally filtered by status."""
+        with self._connect() as conn:
+            if status in ("OPEN", "RESOLVED"):
+                rows = conn.execute(
+                    """
+                    SELECT * FROM human_tasks
+                    WHERE status = ?
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (status, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM human_tasks
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+        return [dict(row) for row in rows]
+
+    def resolve_human_task_and_store_qa(
+        self,
+        *,
+        task_id: str,
+        expert_answer: str,
+        resolved_by: str,
+        embedding: list[float],
+    ) -> tuple[dict[str, Any], str]:
+        """Atomically mark human task RESOLVED and store embedded answer in verified_qa."""
+        now = utc_now_iso()
+        verified_qa_id = str(uuid.uuid4())
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM human_tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+            if existing is None:
+                raise KeyError(task_id)
+            if existing["status"] == "RESOLVED":
+                raise ValueError(task_id)
+
+            conn.execute(
+                """
+                UPDATE human_tasks
+                SET status = 'RESOLVED',
+                    expert_answer = ?,
+                    resolved_by = ?,
+                    resolved_at = ?
+                WHERE id = ?
+                """,
+                (expert_answer, resolved_by, now, task_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO verified_qa (
+                    id, human_task_id, question, expert_answer, embedding_json, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    verified_qa_id,
+                    task_id,
+                    existing["question"],
+                    expert_answer,
+                    json.dumps(embedding),
+                    now,
+                ),
+            )
+            updated_row = conn.execute(
+                "SELECT * FROM human_tasks WHERE id = ?",
+                (task_id,),
+            ).fetchone()
+        return dict(updated_row), verified_qa_id
+
+    def get_all_verified_qa(self) -> list[dict[str, Any]]:
+        """Return all expert-verified Q&A records."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, human_task_id, question, expert_answer, embedding_json, created_at
+                FROM verified_qa
+                ORDER BY created_at DESC
+                """
+            ).fetchall()
+        return [dict(row) for row in rows]

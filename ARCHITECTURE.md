@@ -25,15 +25,16 @@ ai-tech-consultant/
 │   │   ├── main.py                   # FastAPI app & route handlers
 │   │   ├── config.py                 # Env loading (TASK1_PORT, GEMINI_API_KEY, knowledge.db path)
 │   │   ├── schemas.py                # Pydantic models matching OpenAPI contract
-│   │   ├── db.py                     # SQLite schema (pages, chunks, sync_runs, human_tasks)
+│   │   ├── db.py                     # SQLite schema (pages, chunks, sync_runs, human_tasks, verified_qa)
 │   │   ├── crawler.py                # Polite resumable sitemap & HTML crawler (--limit N)
 │   │   ├── vision.py                 # Hierarchy/img extraction, gemini-2.5-flash vision, gemini-embedding-001
 │   │   ├── sync.py                   # Daily incremental diff engine + CLI entrypoint
-│   │   └── qa_engine.py              # Grounded Q&A, citation scoring & human escalation (Module 1B)
+│   │   └── qa_engine.py              # Hybrid retrieval, grounded Q&A & human escalation
 │   ├── data/
 │   │   └── knowledge.db              # Local SQLite DB & embeddings (gitignored)
 │   └── tests/
-│       └── test_module1a.py
+│       ├── test_module1a.py
+│       └── test_module1b.py
 │
 ├── task2-inbox-agent/                # Service 2: TypeScript + Node/Express (Port 3001)
 │   ├── package.json
@@ -180,8 +181,7 @@ Task 1 exposes the following authoritative OpenAPI 3.1.0 contract. Tasks 2 and 3
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["pending", "resolved", "all"],
-              "default": "pending"
+              "enum": ["OPEN", "RESOLVED"]
             }
           },
           {
@@ -347,7 +347,7 @@ Task 1 exposes the following authoritative OpenAPI 3.1.0 contract. Tasks 2 and 3
         "required": ["question"],
         "properties": {
           "question": { "type": "string", "minLength": 1 },
-          "context": { "type": ["string", "null"], "default": null },
+          "context_hint": { "type": ["string", "null"], "default": null },
           "caller": {
             "type": "string",
             "enum": ["user", "task2-inbox-agent", "task3-meeting-to-sow"],
@@ -367,17 +367,14 @@ Task 1 exposes the following authoritative OpenAPI 3.1.0 contract. Tasks 2 and 3
           }
         }
       },
-      "Citation": {
+      "SourceCitation": {
         "type": "object",
-        "required": ["article_id", "title", "url", "section", "snippet", "score", "image_notes"],
+        "required": ["title", "url", "snippet", "image_descriptions"],
         "properties": {
-          "article_id": { "type": "string" },
           "title": { "type": "string" },
           "url": { "type": "string", "format": "uri" },
-          "section": { "type": ["string", "null"] },
           "snippet": { "type": "string" },
-          "score": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-          "image_notes": {
+          "image_descriptions": {
             "type": "array",
             "items": { "type": "string" }
           }
@@ -387,26 +384,19 @@ Task 1 exposes the following authoritative OpenAPI 3.1.0 contract. Tasks 2 and 3
         "type": "object",
         "required": [
           "answer",
-          "grounded",
           "confidence",
-          "status",
-          "citations",
-          "built_in_capabilities",
+          "sources",
+          "needs_human",
           "human_task_id"
         ],
         "properties": {
           "answer": { "type": "string" },
-          "grounded": { "type": "boolean" },
           "confidence": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-          "status": { "type": "string", "enum": ["answered", "escalated"] },
-          "citations": {
+          "sources": {
             "type": "array",
-            "items": { "$ref": "#/components/schemas/Citation" }
+            "items": { "$ref": "#/components/schemas/SourceCitation" }
           },
-          "built_in_capabilities": {
-            "type": "array",
-            "items": { "type": "string" }
-          },
+          "needs_human": { "type": "boolean" },
           "human_task_id": { "type": ["string", "null"] }
         }
       },
@@ -415,28 +405,22 @@ Task 1 exposes the following authoritative OpenAPI 3.1.0 contract. Tasks 2 and 3
         "required": [
           "id",
           "question",
-          "context",
-          "caller",
-          "reason",
+          "context_hint",
           "status",
+          "expert_answer",
+          "resolved_by",
           "created_at",
-          "resolved_at",
-          "resolution_answer",
-          "resolver",
-          "kb_article_id"
+          "resolved_at"
         ],
         "properties": {
           "id": { "type": "string" },
           "question": { "type": "string" },
-          "context": { "type": ["string", "null"] },
-          "caller": { "type": "string" },
-          "reason": { "type": "string" },
-          "status": { "type": "string", "enum": ["pending", "resolved"] },
+          "context_hint": { "type": ["string", "null"] },
+          "status": { "type": "string", "enum": ["OPEN", "RESOLVED"] },
+          "expert_answer": { "type": ["string", "null"] },
+          "resolved_by": { "type": ["string", "null"] },
           "created_at": { "type": "string", "format": "date-time" },
-          "resolved_at": { "type": ["string", "null"], "format": "date-time" },
-          "resolution_answer": { "type": ["string", "null"] },
-          "resolver": { "type": ["string", "null"] },
-          "kb_article_id": { "type": ["string", "null"] }
+          "resolved_at": { "type": ["string", "null"], "format": "date-time" }
         }
       },
       "HumanTaskListResponse": {
@@ -452,25 +436,18 @@ Task 1 exposes the following authoritative OpenAPI 3.1.0 contract. Tasks 2 and 3
       },
       "ResolveHumanTaskRequest": {
         "type": "object",
-        "required": ["answer"],
+        "required": ["expert_answer"],
         "properties": {
-          "answer": { "type": "string", "minLength": 1 },
-          "resolver": { "type": "string", "default": "human-reviewer" },
-          "save_to_kb": { "type": "boolean", "default": true },
-          "reference_urls": {
-            "type": "array",
-            "items": { "type": "string", "format": "uri" },
-            "default": []
-          }
+          "expert_answer": { "type": "string", "minLength": 1 },
+          "resolved_by": { "type": "string", "default": "human-reviewer" }
         }
       },
       "ResolveHumanTaskResponse": {
         "type": "object",
-        "required": ["task", "kb_updated", "kb_article_id"],
+        "required": ["task", "verified_qa_id"],
         "properties": {
           "task": { "$ref": "#/components/schemas/HumanTask" },
-          "kb_updated": { "type": "boolean" },
-          "kb_article_id": { "type": ["string", "null"] }
+          "verified_qa_id": { "type": "string" }
         }
       },
       "ErrorResponse": {
@@ -494,15 +471,15 @@ Both downstream services treat Task 1 (`TASK1_BASE_URL`, default `http://localho
 
 ### Task 2 (`task2-inbox-agent`, TypeScript/Node)
 1. **Startup / Pre-flight:** Calls `GET /health` to verify Task 1 is reachable and reports `kb_articles > 0`.
-2. **Product Fact Lookup:** When analyzing an inbound customer email, `knowledgeClient.ts` sends `POST /ask` with `"caller": "task2-inbox-agent"`, the extracted product question, and sanitized email `context`.
+2. **Product Fact Lookup:** When analyzing an inbound customer email, `knowledgeClient.ts` sends `POST /ask` with `"caller": "task2-inbox-agent"`, the extracted product question, and sanitized email `context_hint`.
 3. **Grounded Drafting vs. Escalation:**
-   - If `status === "answered"` and `grounded === true`, Task 2 drafts a reply in company voice using `answer` and `citations` (including `image_notes` when UI steps from screenshots help explain settings).
-   - If `status === "escalated"`, Task 2 flags the draft as **Blocked / Needs Human Input**, stores `human_task_id`, and polls `GET /human-tasks?status=all` (or waits for `POST /human-tasks/{id}/resolve` by a reviewer) before finalizing the draft.
+   - If `needs_human === false`, Task 2 drafts a reply in company voice using `answer` and `sources` (including `image_descriptions` when UI steps from screenshots help explain settings).
+   - If `needs_human === true`, Task 2 flags the draft as **Blocked / Needs Human Input**, stores `human_task_id`, and polls `GET /human-tasks?status=OPEN` (waiting for `POST /human-tasks/{id}/resolve`) before finalizing the draft.
 4. **Learning Loop:** Human edits and final sends are recorded in Task 2's own SQLite DB to refine company voice without altering Task 1's KB.
 
 ### Task 3 (`task3-meeting-to-sow`, Python)
 1. **Startup / Pre-flight:** Calls `GET /health` to ensure Task 1 is online.
-2. **Built-In vs. Custom Dev Verification:** For each extracted client requirement from a meeting transcript, `bd_advisor.py` calls `POST /ask` with `"caller": "task3-meeting-to-sow"` (e.g., asking whether Brilliant Directories supports the requirement natively via Admin settings, add-ons, or configuration).
-   - If `status === "answered"` and `built_in_capabilities` / `citations` confirm native support, Task 3 replaces custom development estimates with configuration tasks and attaches the Task 1 citation URL.
-   - If `status === "escalated"`, Task 3 marks the requirement as an open technical assumption linked to `human_task_id` rather than guessing feasibility.
+2. **Built-In vs. Custom Dev Verification:** For each extracted client requirement from a meeting transcript, `bd_advisor.py` calls `POST /ask` with `"caller": "task3-meeting-to-sow"` (asking whether Brilliant Directories supports the requirement natively via Admin settings, add-ons, or configuration).
+   - If `needs_human === false` and `sources` confirm native support, Task 3 replaces custom development estimates with configuration tasks and attaches the Task 1 source URL.
+   - If `needs_human === true`, Task 3 marks the requirement as an open technical assumption linked to `human_task_id` rather than guessing feasibility.
 3. **Scope Creep Diff & Approval Gate:** Follow-up transcripts are diffed against the approved baseline SOW, re-checking any new requirements against Task 1 over HTTP. Final SOW, developer task list, and client proposal outputs remain blocked until explicitly approved by a human reviewer.

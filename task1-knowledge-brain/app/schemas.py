@@ -57,3 +57,66 @@ class ErrorResponse(BaseModel):
 
     detail: str
     code: str
+
+
+class AskRequest(BaseModel):
+    """POST /ask request payload."""
+
+    question: str = Field(min_length=1)
+    context_hint: str | None = None
+    caller: Literal["user", "task2-inbox-agent", "task3-meeting-to-sow"] = "user"
+    top_k: int = Field(default=5, ge=1, le=20)
+    min_confidence: float = Field(default=0.65, ge=0.0, le=1.0)
+
+
+class SourceItem(BaseModel):
+    """Source article citation returned by POST /ask."""
+
+    title: str
+    url: str
+    snippet: str
+    image_descriptions: list[str] = Field(default_factory=list)
+
+
+class AskResponse(BaseModel):
+    """POST /ask response payload."""
+
+    answer: str
+    confidence: float = Field(ge=0.0, le=1.0)
+    sources: list[SourceItem] = Field(default_factory=list)
+    needs_human: bool
+    human_task_id: str | None = None
+
+
+class HumanTaskItem(BaseModel):
+    """Single human escalation task record."""
+
+    id: str
+    question: str
+    context_hint: str | None = None
+    status: Literal["OPEN", "RESOLVED"]
+    expert_answer: str | None = None
+    resolved_by: str | None = None
+    created_at: datetime
+    resolved_at: datetime | None = None
+
+
+class HumanTaskListResponse(BaseModel):
+    """GET /human-tasks response payload."""
+
+    tasks: list[HumanTaskItem]
+    total: int = Field(ge=0)
+
+
+class ResolveHumanTaskRequest(BaseModel):
+    """POST /human-tasks/{id}/resolve request payload."""
+
+    expert_answer: str = Field(min_length=1)
+    resolved_by: str = Field(default="human-reviewer", min_length=1)
+
+
+class ResolveHumanTaskResponse(BaseModel):
+    """POST /human-tasks/{id}/resolve response payload."""
+
+    task: HumanTaskItem
+    verified_qa_id: str

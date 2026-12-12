@@ -50,6 +50,15 @@ class FakeGeminiBackend(GeminiBackend):
         self.embed_calls.append(list(texts))
         return [[float((i + 1) % 7) * 0.1 for _ in range(768)] for i, _ in enumerate(texts)]
 
+    def generate_grounded_answer(
+        self,
+        *,
+        question: str,
+        context_hint: str | None,
+        retrieved_contexts: list[dict],
+    ) -> dict:
+        return {"grounded": True, "confidence": 0.9, "answer": "Mocked answer."}
+
 
 def _make_settings(tmp_path: Path) -> Settings:
     return Settings(
@@ -293,10 +302,6 @@ def test_fastapi_health_and_sync_endpoints_and_no_1b_routes(tmp_path: Path) -> N
     assert health_after.json()["kb_articles"] == 1
     assert health_after.json()["kb_chunks"] == 1
     assert health_after.json()["last_sync_at"] is not None
-
-    # Module 1B routes must not exist yet.
-    assert client.post("/ask", json={"question": "test"}).status_code == 404
-    assert client.get("/human-tasks").status_code == 404
 
     # Verify exact DB schema tables & columns exist.
     with sqlite3.connect(settings.db_path) as conn:

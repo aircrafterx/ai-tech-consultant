@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import mimetypes
 import re
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup, Tag
@@ -84,6 +85,14 @@ class GeminiBackend(Protocol):
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]: ...
 
+    def generate_grounded_answer(
+        self,
+        *,
+        question: str,
+        context_hint: str | None,
+        retrieved_contexts: list[dict[str, Any]],
+    ) -> dict[str, Any]: ...
+
 
 class GoogleGenAIBackend:
     """Concrete Gemini backend using the official `google-genai` SDK."""
@@ -146,6 +155,64 @@ class GoogleGenAIBackend:
             for emb in response.embeddings:
                 vectors.append([float(val) for val in emb.values])
         return vectors
+
+    def generate_grounded_answer(
+        self,
+        *,
+        question: str,
+        context_hint: str | None,
+        retrieved_contexts: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Generate a strictly grounded JSON answer using gemini-2.5-flash."""
+        formatted_blocks: list[str] = []
+        for idx, ctx in enumerate(retrieved_contexts, start=1):
+            img_notes = ctx.get("image_descriptions") or []
+            img_section = (
+                "\nScreenshot UI Notes:\n" + "\n".join(f"- {n}" for n in img_notes)
+                if img_notes
+                else ""
+            )
+            formatted_blocks.append(
+                f"[Source {idx}]\n"
+                f"Title: {ctx['title']}\n"
+                f"URL: {ctx['url']}\n"
+                f"Heading: {ctx.get('heading') or ''}\n"
+                f"Content:\n{ctx['text_content']}"
+                f"{img_section}"
+            )
+
+        context_blob = "\n\n---\n\n".join(formatted_blocks)
+        hint_line = f"\nCaller Context Hint: {context_hint}\n" if context_hint else ""
+        prompt = (
+            "You are a Brilliant Directories technical specialist.\n"
+            "Answer the user's question ONLY using facts present in the retrieved help-center sources below "
+            "(including Screenshot UI Notes). Do NOT guess or invent features, menu paths, or settings.\n"
+            "Always cite the exact article titles and URLs from the sources you used.\n"
+            f"{hint_line}\n"
+            f"Question: {question}\n\n"
+            f"Retrieved Help-Center Sources:\n{context_blob}\n\n"
+            'Return ONLY valid JSON with keys: '
+            '{"grounded": boolean, "confidence": number (0.0 to 1.0), "answer": string}. '
+            "Set grounded=false and confidence < 0.65 if the sources do not contain enough information to answer accurately."
+        )
+        response = self._client.models.generate_content(
+            model=self.settings.vision_model,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.1,
+            ),
+        )
+        raw_text = (response.text or "").strip()
+        try:
+            parsed = json.loads(raw_text)
+            return {
+                "grounded": bool(parsed.get("grounded", False)),
+                "confidence": max(0.0, min(1.0, float(parsed.get("confidence", 0.0)))),
+                "answer": str(parsed.get("answer", "")).strip(),
+            }
+        except (ValueError, TypeError):
+            return {"grounded": False, "confidence": 0.0, "answer": ""}
 
 
 def _clean_whitespace(text: str) -> str:

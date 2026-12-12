@@ -12,13 +12,14 @@
 - **Goal:** Build SQLite schema (`knowledge.db`), polite resumable sitemap crawler, `gemini-2.5-flash` screenshot understanding, `gemini-embedding-001` 768-dim chunk indexing, and `POST /sync` incremental diffing (`added`, `updated`, `removed`, `unchanged`, `failed`).
 - **Key Decisions:** Aligned `ARCHITECTURE.md` `SyncResponse` schema; enforced `--limit N` deletion safety by diffing removed URLs against the full sitemap `<loc>` set rather than the limited slice.
 
-## Prompt #3 — _[Pending: Task 2 Inbox Agent]_
+## Prompt #3 — Module 1B: Hybrid Q&A & Human Escalation Loop
+- **Goal:** Complete Task 1 REST API with `human_tasks` and `verified_qa` SQLite tables, hybrid retrieval (`verified_qa >= 0.78` priority + `pages.status != 'DELETED'` filtering), strict `gemini-2.5-flash` grounding (`0.65` escalation threshold), and `POST /ask`, `GET /human-tasks`, `POST /human-tasks/{id}/resolve`.
+- **Key Decisions:** Updated `ARCHITECTURE.md` OpenAPI schemas (`sources`, `needs_human`, `OPEN`/`RESOLVED`) and fixed SQLite connection closing in `db.py` to prevent WAL handle locks.
+
+## Prompt #4 — _[Pending: Task 2 Inbox Agent]_
 - **Goal:** _TBD_
 
-## Prompt #4 — _[Pending: Task 3 Meeting-to-SOW]_
-- **Goal:** _TBD_
-
-## Prompt #5 — _[Pending: One-Command Startup & End-to-End Verification]_
+## Prompt #5 — _[Pending: Task 3 Meeting-to-SOW & One-Command Startup]_
 - **Goal:** _TBD_
 
 ## Rejected AI Answer
