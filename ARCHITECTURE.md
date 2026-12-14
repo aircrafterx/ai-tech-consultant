@@ -40,16 +40,18 @@ ai-tech-consultant/
 │   ├── package.json
 │   ├── tsconfig.json
 │   ├── src/
-│   │   ├── index.ts                  # Express entrypoint & /health
+│   │   ├── index.ts                  # Express entrypoint & REST routes
 │   │   ├── config.ts                 # Env loading (TASK2_PORT, TASK1_BASE_URL, GEMINI_API_KEY)
-│   │   ├── clients/
-│   │   │   └── knowledgeClient.ts    # Strict HTTP client for Task 1 OpenAPI endpoints
-│   │   ├── db.ts                     # SQLite store (threads, drafts, followups, style_edits)
-│   │   ├── voice.ts                  # Company voice + learned edit patterns
-│   │   ├── drafter.ts                # Grounded reply drafting & citation attachment
-│   │   └── followups.ts              # Follow-up tracking & human-edit learning loop
-│   ├── data/                         # Local SQLite DB (gitignored)
+│   │   ├── types.ts                  # Shared interfaces & request/response types
+│   │   ├── kbClient.ts               # Strict HTTP client for Task 1 OpenAPI endpoints
+│   │   ├── db.ts                     # sql.js store (emails, drafts, learned_rules, golden_examples)
+│   │   ├── levenshtein.ts            # Normalized Levenshtein edit distance (0.0-1.0)
+│   │   ├── gemini.ts                 # @google/genai wrapper (intent, drafting, rule extraction)
+│   │   └── agent.ts                  # Ingest pipeline, escalation hold, feedback & metrics
+│   ├── data/
+│   │   └── inbox.db                  # Local SQLite DB (gitignored)
 │   └── tests/
+│       └── inbox.test.ts
 │
 └── task3-meeting-to-sow/             # Service 3: Python Multi-Agent Workflow (Port 8002)
     ├── requirements.txt
