@@ -1,17 +1,30 @@
+cd D:\nxtwave_jobs_assignment\business_labs\ai-tech-consultant
+
+@"
+# Environment & secrets
 .env
+.env.*
+!.env.example
+
+# Python
 .venv/
 venv/
 __pycache__/
-*.pyc
+*.py[cod]
 .pytest_cache/
+
+# Node / TypeScript
 node_modules/
 dist/
-task1-knowledge-brain/data/*.db*
-task2-inbox-agent/data/*.db*
-task3-meeting-to-sow/data/*.db*
+npm-debug.log*
 
-.venv/
-__pycache__/
+# SQLite databases
 *.db
-.env
-node_modules/
+*.db-wal
+*.db-shm
+data/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+"@ | Set-Content -Encoding UTF8 .gitignore

@@ -1,0 +1,11 @@
+{
+  "name": "ai-tech-consultant",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/run-all.mjs",
+    "test": "node scripts/test-all.mjs",
+    "demo": "powershell -ExecutionPolicy Bypass -File ./demo.ps1"
+  }
+}
